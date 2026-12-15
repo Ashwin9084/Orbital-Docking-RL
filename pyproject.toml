@@ -1,0 +1,31 @@
+[project]
+name = "orbital-docking-rl"
+version = "0.1.0"
+description = "Spacecraft docking in orbit with reinforcement learning (PPO, SAC) and classical control (LQR, MPC)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "cvxpy>=1.6",
+    "gymnasium>=1.2",
+    "matplotlib>=3.10",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pillow>=11.0",
+    "pyyaml>=6.0",
+    "scipy>=1.14",
+    "stable-baselines3>=2.4",
+    "torch>=2.9",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

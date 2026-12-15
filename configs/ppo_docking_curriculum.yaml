@@ -1,0 +1,27 @@
+# PPO with a reverse curriculum: training starts close with a loose speed limit and moves out as it succeeds.
+# Evaluation always uses the real task.
+algo: ppo
+env_id: CWDockingCurriculum-v0     # the docking env wrapped in DockingCurriculum
+eval_env_id: CWDocking-v0
+tag: ppo_curriculum
+env_kwargs: {obs_mode: rich, ease_radius: false, w_vel: 0.0, w_cost: 0.0}   # ease start distance and speed, keep the real radius
+eval_env_kwargs: {obs_mode: rich, w_vel: 0.0, w_cost: 0.0}
+total_steps: 1500000
+eval_every: 16384
+eval_episodes: 10
+
+num_envs: 8               # the env is a matrix multiply: parallel copies are almost free
+num_steps: 1024           # 8 x 1024 = 8192 steps per update
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+gamma: 0.995              # a dock is 20-50 steps away; 0.995 keeps it visible
+gae_lambda: 0.95
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true

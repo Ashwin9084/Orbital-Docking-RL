@@ -1,0 +1,30 @@
+algo: sac
+env_id: CWDocking-v0
+tag: sac_demos
+env_kwargs:
+  obs_mode: rich
+  w_vel: 0.0
+  w_cost: 0.0
+eval_env_kwargs:
+  obs_mode: rich
+  w_vel: 0.0
+  w_cost: 0.0
+total_steps: 300000
+eval_every: 5000
+eval_episodes: 10
+log_every: 1000
+random_steps: 5000
+training_starts: 5000
+buffer_size: 1000000
+batch_size: 256
+hidden: 256
+n_layers: 2
+gamma: 0.995
+tau: 0.005
+actor_lr: 0.0003
+critic_lr: 0.0003
+alpha_lr: 0.0003
+init_alpha: 0.1
+auto_alpha: true
+demo_path: results/mpc_demos.npz
+seed: 0
