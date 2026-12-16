@@ -10,7 +10,7 @@ from rl_docking.cw_dynamics import CWDynamics, orbital_period
 
 
 
-### environment with orbital motion physics (CW)
+### environment with orbital motion physiscs (CW)
 class DockingEnv(gym.Env):
     metadata = {"render_modes": []}
     def __init__(
@@ -157,7 +157,7 @@ class DockingEnv(gym.Env):
         
 
             
-        ## approach-rule costs: the same rules the MPC enforces as hard constraints
+        ## cost the same as constraints of mpc (hard constraits lol)
         lateral = np.linalg.norm(r[[0, 2]])                      # sideways distance from -y axis
         cone_cost = float(lateral > self.tan_cone * (-r[1]) and dist > self.dock_radius)
         glide_cost = float(speed > self.glide_v0 + self.glide_c * max(-r[1], 0.0))
@@ -179,7 +179,7 @@ class DockingEnv(gym.Env):
         # ③ fuel: |u| / u_max  -> 0 when coasting, up to sqrt(3) at full thrust on all axes
         fuel_pen = -self.w_fuel * np.linalg.norm(u) / self.u_max
 
-        # ④ approach rules (cone and glide slope), a small nudge for plain PPO
+        # ④ safety rules (the costs from step 2), a small nudge for plain PPO
         cost_pen = -self.w_cost * (cone_cost + glide_cost)
 
         # ⑤ outcome
@@ -193,7 +193,7 @@ class DockingEnv(gym.Env):
             terminal = 0.0
 
         time_pen = -self.time_penalty
-        reward = float(progress + vel_pen + fuel_pen + cost_pen + time_pen + terminal)
+        reward = float(progress + vel_pen + fuel_pen + cost_pen + time_pen + terminal)                                      # step 3
         terminated = success or crash or out_of_bounds
         truncated = (self.steps >= self.max_steps) and not terminated
 
