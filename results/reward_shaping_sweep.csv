@@ -1,0 +1,9 @@
+w_cost,gamma,time_penalty,docked_%,outcome,glide_viol_%
+0.0,0.995,0.01,100,docks fast (published agents),94
+0.0,0.995,0.0,100,docks fast (3 seeds; time penalty not needed),94
+0.5,0.995,0.0,0,parks about 22 m away,2
+1.0,0.995,0.0,0,parks about 17 m away,1
+0.5,0.999,0.0,0,parks; 15 % of episodes drift out of bounds,10
+1.0,0.999,0.0,0,parks about 40 m away; 39 % drift out of bounds,0
+2.0,0.995,0.0,0,flies out of bounds on purpose in 16 steps,95
+2.0,0.999,0.0,0,flies out of bounds on purpose in 16 steps,97

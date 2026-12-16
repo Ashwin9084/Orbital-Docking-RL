@@ -59,11 +59,24 @@ Plain SAC never docked: its training episodes kept ending out of bounds. Seeding
 - **PPO and SAC were never trained to follow the approach rules.** Their reward has no cone or glide-slope term; only the arrival speed is enforced, through the 2 cm/s capture rule. They fly in fast and brake at the end, which is why they break the glide slope on about 96 % of steps and are 12 times faster than MPC, which obeys both rules as hard constraints. The time and fuel comparison with MPC is therefore not like for like.
 - **MPC is still the best controller wherever it works**: about 11 times less fuel than PPO and no approach-rule violations at all. It is also the slowest (44 minutes, a deadline chosen for fuel).
 - **MPC fails under noisy navigation (30 % docked)**: close to the target the noisy state makes its hard constraints infeasible on about two thirds of the steps, its fallback is zero thrust, and it drifts away. The learned policy has no constraints to violate and keeps docking.
-- **PPO ignores the glide slope.** Nothing in its reward asks for a slow approach, so rushing in is optimal; a per-step penalty did not change that (see the details). Enforcing approach rules needs constrained RL.
 - **SAC learns about 4 to 5 times faster than plain PPO in environment steps (medians), but is far less reliable**: one seed in five never docked, and two collapsed for a while late in training. It also only worked with expert demonstrations. The SAC policies that did learn are as robust as PPO: 100 % in every stress test except one far-start episode (29 of 30), using about 30 % more fuel than PPO.
 - **The curriculum (start close, move out with success) makes PPO learn faster and more evenly** (330k to 460k steps instead of 460k to 1.15M) but is not necessary once the reward and success rule are right.
 
 How the environment, reward and success rule were designed, what went wrong on the way and why each fix worked: **[docs/details.md](docs/details.md)**.
+
+### Why the approach rules need constrained RL
+
+PPO breaks the glide slope on 93 % of steps: about 3 times the speed limit far out and 10 to 17 times inside 10 m, where it still moves at 17 cm/s against a limit of about 1 cm/s. It accelerates to about 38 cm/s, cruises, and brakes on its last step, which is also where most of its fuel goes.
+
+Adding the rules to the reward as a per-step penalty does not fix this, for any weight tried (curriculum PPO, 1.5M steps each, [results/reward_shaping_sweep.csv](results/reward_shaping_sweep.csv)):
+
+| Penalty per broken rule per step | Docked | What it learns |
+|---|---|---|
+| 0 (the agents above) | 100 % | rushes in, ignores the glide slope |
+| 0.5 to 1 | 0 % | obeys the rules by parking 17 to 40 m away |
+| 2 | 0 % | flies out of bounds on purpose: one −50 is cheaper than paying every step |
+
+Near the target the speed limit is about 1 cm/s, so almost every exploratory step there breaks it; the region around the goal becomes a penalty minefield and staying out is the best deal the reward offers. A higher discount factor (0.999) and removing the time penalty did not change this (the time penalty turned out to be unnecessary even for the unconstrained agent). No fixed weight gives both docking and compliance, so the next step is constrained RL: treating violations as terminations (CaT) together with a separate success critic, following [SCoCaT](https://github.com/snt-spacer/scocat-cstr-RL-docking), which describes exactly this "park outside the goal" failure.
 
 ## Code layout
 
@@ -111,4 +124,6 @@ uv run python -m rl_docking.train --config configs/sac_docking.yaml --seed 0 --c
 - A. Nair et al., "Overcoming Exploration in Reinforcement Learning with Demonstrations", ICRA 2018. [arXiv:1709.10089](https://arxiv.org/abs/1709.10089)
 - P. J. Ball et al., "Efficient Online Reinforcement Learning with Offline Data" (RLPD), ICML 2023. [arXiv:2302.02948](https://arxiv.org/abs/2302.02948)
 - A. Raffin et al., "Stable-Baselines3: Reliable Reinforcement Learning Implementations", *JMLR*, 2021.
+- E. Chane-Sane et al., "CaT: Constraints as Terminations for Legged Locomotion Learning", IROS 2024.
+- A. Arora, R. Marsal I Castan, M. El-Hariry and M. Olivares-Mendez, "SCoCaT: Success Conditioned Constrained Reinforcement Learning for Spacecraft Docking", CoRL 2026. [code](https://github.com/snt-spacer/scocat-cstr-RL-docking)
 - J. B. Rawlings, D. Q. Mayne and M. M. Diehl, *Model Predictive Control: Theory, Computation, and Design*, 2nd ed., 2017.
