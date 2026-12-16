@@ -113,4 +113,4 @@ These are in the order they happened. Each describes the policy's behaviour, the
 - **The learned policies ignore the glide slope and use about 11 times the MPC's fuel.** They dock fast, not gently and efficiently.
 - **Translation only (3 degrees of freedom), true or lightly noisy state, a target that does not rotate.**
 - **SAC's results depend on expert demonstrations, and its seeds vary widely.** Five seeds are enough to see that, not to pin down the spread.
-- **The stress test used 10 starts per scenario and three PPO policies.** The main table used 100 starts and all 15 agents.
+- **The stress test used 10 starts per scenario and three PPO and three SAC policies** (the SAC seeds that learned fully). The main table used 100 starts and all 15 agents.

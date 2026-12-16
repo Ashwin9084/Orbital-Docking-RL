@@ -8,7 +8,7 @@ A chaser spacecraft starts 20 to 100 m behind a target in a 400 km orbit and has
 
 ![Docking success, fuel and approach-rule violations](results/evaluation.png)
 
-Final policies, no exploration noise, 100 fresh starts each. PPO and SAC were trained with 5 random seeds; numbers are the mean ± spread over seeds.
+Final policies, no exploration noise, 100 fresh starts each. PPO and SAC were trained with 5 random seeds; numbers are the mean ± spread over seeds. The all-seeds SAC row is pulled down by one seed that never learned to dock (0 %, 804 cm/s); the second SAC row shows what a SAC run that does learn looks like.
 
 | Controller | Docked | Fuel (Δv) | Time | Outside the 30° approach cone | Faster than the glide slope |
 |---|---|---|---|---|---|
@@ -16,7 +16,8 @@ Final policies, no exploration noise, 100 fresh starts each. PPO and SAC were tr
 | LQR (balanced tuning) | 100 % | 90 cm/s | 8.4 min | 0 % | 93 % |
 | PPO + curriculum | **100 ± 0 %** | 88 ± 3 cm/s | **3.5 min** | 7 ± 3 % | 96 % |
 | PPO | **100 ± 0 %** | 87 ± 9 cm/s | 3.6 min | 12 ± 8 % | 96 % |
-| SAC + 20 MPC demonstrations | 78 ± 39 % (seeds: 100, 89, 100, 0, 100) | 263 ± 271 cm/s | 23 min | 49 % | 80 % |
+| SAC + 20 MPC demonstrations, all 5 seeds | 78 ± 39 % (seeds: 100, 89, 100, 0, 100) | 263 ± 271 cm/s | 23 min | 49 % | 80 % |
+| SAC + 20 MPC demonstrations, the 3 seeds that learned fully | 100 ± 0 % | 114 ± 9 cm/s | 4.8 min | 41 ± 16 % | 98 % |
 | Stable-Baselines3 PPO (sanity check) | 100 ± 0 % | 92 cm/s | 3.4 min | 13 % | 96 % |
 
 ### Learning speed
@@ -33,18 +34,18 @@ Final policies, no exploration noise, 100 fresh starts each. PPO and SAC were tr
 
 ![Noisy navigation: PPO docks, MPC drifts away](results/media/nav_noise.gif)
 
-Every controller still believes the nominal model; the world it flies in is perturbed. 10 starts per scenario; PPO = three trained policies (two with curriculum, one without).
+Every controller still believes the nominal model; the world it flies in is perturbed. 10 starts per scenario; PPO = three trained policies (two with curriculum, one without); SAC = the three seeds that docked 100 % in the evaluation.
 
-| Perturbation | MPC docked (fuel) | LQR docked (fuel) | PPO docked (fuel) |
-|---|---|---|---|
-| none | 100 % (8 cm/s) | 100 % (96) | 100 % (74 to 93) |
-| full nonlinear two-body gravity | 100 % (8) | 100 % (96) | 100 % (74 to 93) |
-| thrusters 10 % too strong | 100 % (9) | 100 % (89) | 100 % (68 to 86) |
-| thrusters 20 % too weak | 100 % (10) | 100 % (115) | 100 % (94 to 116) |
-| thrust misaligned by 5° | 100 % (8.5) | 100 % (96) | 100 % (74 to 93) |
-| thrusters fail on 10 % of steps | 100 % (10) | 100 % (104) | 100 % (100 to 109) |
-| **noisy navigation (5 cm, 2 mm/s)** | **30 %** (74) | 100 % (100) | 100 % (80 to 93) |
-| start 100 to 150 m away (PPO trained on 20 to 100 m) | 100 % (19) | 100 % (176) | 100 % (109 to 140) |
+| Perturbation | MPC docked (fuel) | LQR docked (fuel) | PPO docked (fuel) | SAC docked (fuel) |
+|---|---|---|---|---|
+| none | 100 % (8 cm/s) | 100 % (96) | 100 % (74 to 93) | 100 % (115 to 123) |
+| full nonlinear two-body gravity | 100 % (8) | 100 % (96) | 100 % (74 to 93) | 100 % (115 to 123) |
+| thrusters 10 % too strong | 100 % (9) | 100 % (89) | 100 % (68 to 86) | 100 % (105 to 114) |
+| thrusters 20 % too weak | 100 % (10) | 100 % (115) | 100 % (94 to 116) | 100 % (142 to 173) |
+| thrust misaligned by 5° | 100 % (8.5) | 100 % (96) | 100 % (74 to 93) | 100 % (115 to 123) |
+| thrusters fail on 10 % of steps | 100 % (10) | 100 % (104) | 100 % (100 to 109) | 100 % (132 to 143) |
+| **noisy navigation (5 cm, 2 mm/s)** | **30 %** (74) | 100 % (100) | 100 % (80 to 93) | 100 % (115 to 125) |
+| start 100 to 150 m away (agents trained on 20 to 100 m) | 100 % (19) | 100 % (176) | 100 % (109 to 140) | 97 % (177 to 234) |
 
 ### SAC needed demonstrations
 
@@ -58,7 +59,7 @@ Plain SAC never docked: its training episodes kept ending out of bounds. Seeding
 - **MPC is still the best controller wherever it works**: about 11 times less fuel than PPO and no approach-rule violations at all. It is also the slowest (44 minutes, a deadline chosen for fuel).
 - **MPC fails under noisy navigation (30 % docked)**: close to the target the noisy state makes its hard constraints infeasible on about two thirds of the steps, its fallback is zero thrust, and it drifts away. The learned policy has no constraints to violate and keeps docking.
 - **PPO ignores the glide slope.** Nothing in its reward asks for a slow approach, so rushing in is optimal; a per-step penalty did not change that (see the details). Enforcing approach rules needs constrained RL.
-- **SAC learns about 4 to 5 times faster than plain PPO in environment steps (medians), but is far less reliable**: one seed in five never docked, and two collapsed for a while late in training. It also only worked with expert demonstrations.
+- **SAC learns about 4 to 5 times faster than plain PPO in environment steps (medians), but is far less reliable**: one seed in five never docked, and two collapsed for a while late in training. It also only worked with expert demonstrations. The SAC policies that did learn are as robust as PPO: 100 % in every stress test except one far-start episode (29 of 30), using about 30 % more fuel than PPO.
 - **The curriculum (start close, move out with success) makes PPO learn faster and more evenly** (330k to 460k steps instead of 460k to 1.15M) but is not necessary once the reward and success rule are right.
 
 How the environment, reward and success rule were designed, what went wrong on the way and why each fix worked: **[docs/details.md](docs/details.md)**.

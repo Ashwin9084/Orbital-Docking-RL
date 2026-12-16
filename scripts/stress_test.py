@@ -1,9 +1,9 @@
-"""Stress test: PPO vs MPC vs LQR in perturbed worlds, through the docking env (option-B rule).
+"""Stress test: PPO and SAC vs MPC vs LQR in perturbed worlds, through the docking env (option-B rule).
 
     uv run python scripts/stress_test.py --episodes 10
 
-Every controller believes the nominal CW model (MPC/LQR by design, PPO because it was trained on
-it). The world it flies in can differ:
+Every controller believes the nominal CW model (MPC/LQR by design, PPO and SAC because they were
+trained on it). The world it flies in can differ:
   thrust_scale   every burn is X times what was commanded (calibration error)
   misalign_deg   every burn is rotated by this angle (mounting error)
   outage_p       each step, the thrusters deliver nothing with this probability (intermittent failure)
@@ -45,10 +45,14 @@ SCENARIOS = {
     "far start 100-150 m": {"spawn_dist": (100.0, 150.0)},
 }
 
-PPO_RUNS = {
+AGENT_RUNS = {
     "PPO curriculum sd0": "results/runs/ppo_curriculum_sd0",
     "PPO curriculum sd1": "results/runs/ppo_curriculum_sd1",
     "PPO no curriculum sd0": "results/runs/ppo_sd0",
+    # the three SAC seeds that docked 100 % in the evaluation (seed 3 never learned to dock)
+    "SAC demos sd0": "results/runs/sac_demos_sd0",
+    "SAC demos sd2": "results/runs/sac_demos_sd2",
+    "SAC demos sd4": "results/runs/sac_demos_sd4",
 }
 
 
@@ -118,7 +122,7 @@ def episode(env, act, seed, sc):
             "final_speed_cm_s": 100 * info["speed"], "final_dist_m": info["dist"]}
 
 
-def load_ppo(pattern):
+def load_run(pattern):
     run = Path(sorted(glob.glob(pattern))[-1])
     env = make_env("CWDocking-v0", **ENV_KWARGS)
     _, agent = load_agent(run, env)
@@ -133,7 +137,7 @@ def main():
     args = p.parse_args()
     torch.set_num_threads(1)
 
-    agents = {name: load_ppo(pat) for name, pat in PPO_RUNS.items()}
+    agents = {name: load_run(pat) for name, pat in AGENT_RUNS.items()}
     rows = []
     for sc_name, sc in SCENARIOS.items():
         t0 = time.perf_counter()
