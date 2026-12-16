@@ -56,6 +56,7 @@ Plain SAC never docked: its training episodes kept ending out of bounds. Seeding
 ### What the results show
 
 - **PPO docked from every start, on every seed, in every stress test**, and arrived in 3.5 minutes. An independent PPO (Stable-Baselines3) with the same settings gives the same numbers, so the result is not an artefact of this implementation.
+- **PPO and SAC were never trained to follow the approach rules.** Their reward has no cone or glide-slope term; only the arrival speed is enforced, through the 2 cm/s capture rule. They fly in fast and brake at the end, which is why they break the glide slope on about 96 % of steps and are 12 times faster than MPC, which obeys both rules as hard constraints. The time and fuel comparison with MPC is therefore not like for like.
 - **MPC is still the best controller wherever it works**: about 11 times less fuel than PPO and no approach-rule violations at all. It is also the slowest (44 minutes, a deadline chosen for fuel).
 - **MPC fails under noisy navigation (30 % docked)**: close to the target the noisy state makes its hard constraints infeasible on about two thirds of the steps, its fallback is zero thrust, and it drifts away. The learned policy has no constraints to violate and keeps docking.
 - **PPO ignores the glide slope.** Nothing in its reward asks for a slow approach, so rushing in is optimal; a per-step penalty did not change that (see the details). Enforcing approach rules needs constrained RL.
