@@ -31,7 +31,8 @@ class DockingEnv(gym.Env):
         max_dist: float = 200.0,        # [m]   out of bounds
         cone_deg: float = 30.0,         # approach cone (for the cost)
         glide_v0: float = 0.005,        # glide slope: speed <= v0 + c * (-y)
-        glide_c: float = 0.002,
+        glide_c: float = 0.002,         ### CAT params
+        cat_p_max: float = 0.0,         ## CAT params
         w_progress: float = 10.0,   # reward per pos_scale (100 m) of progress
         w_vel: float = 1.0,         # speed penalty near the target
         d_slow: float = 5.0,        # [m] "near" length scale of the speed penalty
@@ -44,6 +45,9 @@ class DockingEnv(gym.Env):
         progress_mode: str = "linear",    # "log": progress in log-distance (each halving worth the same)
         obs_mode: str = "basic",          # "rich" adds direction + log-distance (near-field detail)
         render_mode=None,                 # required by gym.make / make_env (no rendering yet)
+        cat_full_at: float = 19.0,      # violation size that gets the full cat_p_max (19 = 20x the limit)
+        cat_min_p: float = 0.0,         # minimum delta for ANY violation (0 = off)
+        cat_margin: float = 1.0,        # CaT uses margin x the real limits (0.8 = 20 % safety margin)
         ):
         super().__init__()
         self.render_mode = render_mode
@@ -75,7 +79,10 @@ class DockingEnv(gym.Env):
         
         self.dock_radius, self.port_radius, self.dock_speed, self.max_dist = dock_radius, port_radius, dock_speed, max_dist
         self.tan_cone = np.tan(np.radians(cone_deg))      # compute tan once
-        self.glide_v0, self.glide_c = glide_v0, glide_c
+        self.glide_v0, self.glide_c, self.cat_p_max = glide_v0, glide_c, cat_p_max
+        self.cat_full_at = cat_full_at   # violation size that gets the full cat_p_max (19 = 20x the limit)
+        self.cat_min_p = cat_min_p
+        self.cat_margin = cat_margin
         
         self.w_progress, self.w_vel, self.d_slow = w_progress, w_vel, d_slow
         self.w_fuel, self.w_cost = w_fuel, w_cost
@@ -180,7 +187,8 @@ class DockingEnv(gym.Env):
         fuel_pen = -self.w_fuel * np.linalg.norm(u) / self.u_max
 
         # ④ safety rules (the costs from step 2), a small nudge for plain PPO
-        cost_pen = -self.w_cost * (cone_cost + glide_cost)
+        cost_pen = -self.w_cost * (cone_cost + glide_cost)  
+        ### this esssentially does not work so we keep it to zero look at constraint RL for solutions (CAT/SoCAT)
 
         # ⑤ outcome
         if success:
@@ -196,6 +204,43 @@ class DockingEnv(gym.Env):
         reward = float(progress + vel_pen + fuel_pen + cost_pen + time_pen + terminal)                                      # step 3
         terminated = success or crash or out_of_bounds
         truncated = (self.steps >= self.max_steps) and not terminated
+        
+        
+        # ---- CaT: how badly is each rule broken? (0 = obeyed, 1 = twice the limit) ----------
+        along = max(-r[1], 0.0)                                  # distance along the approach axis
+
+        # glide slope: speed limit grows with distance; the limit is always >= v0 = 0.5 cm/s,
+        # so dividing by it is safe. 0.5x over the limit -> 0.5, 2x the limit (1x over) -> 1.0
+        glide_limit = self.glide_v0 + self.glide_c * along
+        glide_viol = max(0.0, speed - glide_limit) / glide_limit
+        
+        # cone: allowed sideways distance is tan(30 deg) * along. Near the target that allowance
+        # shrinks to 0, so floor it at the capture-zone radius: being 0.5 m off-axis at the dock
+        # counts as "twice the limit", not as infinity. Inside the capture zone the cone is off,
+        # like cone_cost above.
+        cone_allow = self.tan_cone * along
+        cone_viol = 0.0
+        if dist > self.dock_radius:
+            cone_viol = max(0.0, lateral - cone_allow) / max(cone_allow, self.dock_radius)
+
+        # termination probability: the worst rule decides, capped at cat_p_max. It does NOT end
+        # the episode here; PPO uses it as a soft "done" in GAE (bootstrap with 1 - delta).
+        # cat_min_p (from the SCoCaT code): ANY violation, however small, costs at least min_p,
+        # so riding exactly at the limit is no longer almost free. 0 = off (the default).
+        # cat_margin: CaT measures violations against TIGHTENED limits (0.8 = 20 % inside the real
+        # glide slope and cone), so the policy settles under the real limits instead of riding them.
+        # Same idea as constraint tightening in MPC. The logged violations stay against the real limits.
+        t_glide = self.cat_margin * glide_limit
+        t_cone = self.cat_margin * cone_allow
+        cat_glide = max(0.0, speed - t_glide) / t_glide
+        cat_cone = 0.0
+        if dist > self.dock_radius:
+            cat_cone = max(0.0, lateral - t_cone) / max(t_cone, self.dock_radius)
+        worst = max(cat_glide, cat_cone)
+        cat_delta = 0.0
+        if worst > 0.0 and self.cat_p_max > 0.0:
+            cat_delta = self.cat_min_p + (self.cat_p_max - self.cat_min_p) * min(1.0, worst / self.cat_full_at)
+
 
         info = {
             "success": success,
@@ -206,6 +251,8 @@ class DockingEnv(gym.Env):
             "speed": speed,
             "fuel": self.fuel,
             "costs": {"cone": cone_cost, "glide": glide_cost},
+            "violations": {"cone": cone_viol, "glide": glide_viol},   # sizes, for logging
+            "cat_delta": cat_delta,
             "reward_terms": {
                 "progress": progress,
                 "vel": vel_pen,

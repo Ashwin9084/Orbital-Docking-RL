@@ -1,0 +1,22 @@
+scenario,method,docked,glide_15,fuel
+real (nonlinear) gravity,PPO + curriculum,100.0,91.4,91.1
+thrust +10%,PPO + curriculum,100.0,91.9,83.8
+thrust -20%,PPO + curriculum,90.0,92.4,111.2
+thrust misaligned 5 deg,PPO + curriculum,100.0,91.5,91.1
+thruster outage 10% of steps,PPO + curriculum,100.0,90.1,100.1
+"nav noise 5 cm, 2 mm/s",PPO + curriculum,100.0,92.6,91.4
+far start 100-150 m,PPO + curriculum,100.0,89.5,135.8
+real (nonlinear) gravity,PPO + CaT,100.0,7.1,37.9
+thrust +10%,PPO + CaT,100.0,7.0,34.8
+thrust -20%,PPO + CaT,100.0,7.4,46.2
+thrust misaligned 5 deg,PPO + CaT,100.0,7.1,37.7
+thruster outage 10% of steps,PPO + CaT,100.0,7.3,42.3
+"nav noise 5 cm, 2 mm/s",PPO + CaT,100.0,7.6,92.0
+far start 100-150 m,PPO + CaT,100.0,10.3,77.0
+real (nonlinear) gravity,LQR balanced,100.0,81.5,95.9
+thrust +10%,LQR balanced,100.0,81.7,89.1
+thrust -20%,LQR balanced,100.0,82.4,114.6
+thrust misaligned 5 deg,LQR balanced,100.0,81.8,95.9
+thruster outage 10% of steps,LQR balanced,100.0,81.8,105.0
+"nav noise 5 cm, 2 mm/s",LQR balanced,100.0,84.8,100.3
+far start 100-150 m,LQR balanced,100.0,82.7,175.7

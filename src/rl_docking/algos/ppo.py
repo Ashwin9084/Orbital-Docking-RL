@@ -6,6 +6,9 @@ Gaussian actor with a state-independent log-std and a separate value network; ro
 cfg["num_envs"] parallel envs; GAE(lambda) with terminated vs truncated handled separately;
 several epochs of clipped-surrogate minibatch updates with advantage normalisation, gradient-norm
 clipping and optional learning-rate annealing (details from "The 37 implementation details of PPO").
+
+Optional constrained RL: CaT (the env reports a termination probability delta for rule violations,
+used as a soft termination in GAE) and SCoCaT's separate success critic (`success_critic: true`).
 """
 import numpy as np
 import torch
@@ -14,6 +17,7 @@ from torch.distributions import Independent, Normal
 
 from rl_docking.common import mlp
 from dataclasses import dataclass
+from dataclasses import replace
 
 from rl_docking.envs import EpisodeStats, make_vec_env, space_dims
 
@@ -27,6 +31,16 @@ def ortho_init(net: nn.Sequential, last_gain: float) -> nn.Sequential:
         nn.init.zeros_(layer.bias)
     return net
 
+def step_info(info: dict, key: str, n: int) -> np.ndarray:
+    """info[key] for each env's step, including envs whose episode ENDED this step: SAME_STEP
+    autoreset swapped their info for the reset info, the step's own info is in final_info."""
+    out = np.zeros(n)
+    if key in info:
+        out = np.where(info["_" + key], info[key], 0.0).astype(float)
+    if "final_info" in info and key in info["final_info"]:
+        ended = info["_final_info"]
+        out[ended] = info["final_info"][key][ended]
+    return out
 
 class PPOAgent(nn.Module):
     """Gaussian actor with a state-independent log-std, and a separate value network V(s)."""
@@ -42,6 +56,10 @@ class PPOAgent(nn.Module):
         self.log_std = nn.Parameter(torch.zeros(act_dim))
         self.critic = ortho_init(mlp(obs_dim, 1, h, n, activation=nn.Tanh), last_gain=1.0)
         # One optimizer for actor + critic (one combined loss in step 4). eps=1e-5: 37-details #3.
+        self.success_critic = None
+        if cfg.get("success_critic", False):
+            self.success_critic = ortho_init(mlp(obs_dim, 1, h, n, activation=nn.Tanh), last_gain=1.0)
+     
         self.optimizer = torch.optim.Adam(self.parameters(), lr=cfg["lr"], eps=1e-5)
         self.to(device)
 
@@ -52,7 +70,14 @@ class PPOAgent(nn.Module):
 
     def value(self, obs: torch.Tensor) -> torch.Tensor:
         return self.critic(obs).squeeze(-1)                    # (B,), same trap as SAC's critic
-
+    
+    def success_value(self, obs: torch.Tensor) -> torch.Tensor:
+        """V_s(s): discounted chance of docking from s (zeros when SCoCaT is off)."""
+        if self.success_critic is None:
+            return torch.zeros(obs.shape[0], device=obs.device)
+        return self.success_critic(obs).squeeze(-1)
+        
+    
     @torch.no_grad()
     def act(self, obs: np.ndarray, deterministic: bool = False) -> np.ndarray:
         obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
@@ -75,13 +100,19 @@ class Rollout:
     truncated: torch.Tensor    # (T, N)  1.0 where it was cut by the time limit after this step
     final_values: torch.Tensor # (T, N)  V(final_obs) where truncated, else 0
     last_value: torch.Tensor   # (N,)    V(obs after the last step): bootstraps the cut-off rollout
-
+    
+    cat_delta: torch.Tensor    # (T, N)  CaT termination probability of this step (0 = rules obeyed)
+    success: torch.Tensor          # (T, N)  1.0 where this step docked
+    s_values: torch.Tensor         # (T, N)  V_s(s)
+    s_final_values: torch.Tensor   # (T, N)  V_s(final_obs) where truncated, else 0
+    s_last_value: torch.Tensor     # (N,)    V_s(obs after the last step)
 
 def collect_rollout(agent, envs, obs, num_steps, stats, device):
     """Step all envs num_steps times with the current policy. Returns (rollout, next obs, finished)."""
     to_t = lambda x: torch.as_tensor(np.asarray(x), dtype=torch.float32, device=device)
     buf = {k: [] for k in ["obs", "actions", "log_probs", "values", "rewards",
-                           "terminated", "truncated", "final_values"]}
+                           "terminated", "truncated", "final_values", "cat_delta",
+                           "success", "s_values", "s_final_values"]}
     finished = []                                    # (return, length) of episodes that ended
 
     for _ in range(num_steps):
@@ -91,29 +122,43 @@ def collect_rollout(agent, envs, obs, num_steps, stats, device):
             action = dist.sample()                                   # (N, act_dim), unclipped
             log_prob = dist.log_prob(action)                         # (N,)
             value = agent.value(obs_t)                               # (N,)
-
+            s_value = agent.success_value(obs_t)                     # (N,)
+            
         next_obs, reward, terminated, truncated, info = envs.step(action.cpu().numpy())
 
         # SAME_STEP autoreset: next_obs already holds the NEW episode's first obs where an env
         # finished. For truncated envs we need V of the REAL last obs to bootstrap later.
         final_value = torch.zeros(len(reward), device=device)
+        s_final_value = torch.zeros(len(reward), device=device)
         if truncated.any():
             idx = np.flatnonzero(truncated)
             final_obs = np.stack([info["final_obs"][i] for i in idx])
             with torch.no_grad():
                 final_value[idx] = agent.value(to_t(final_obs))
-
+                s_final_value[idx] = agent.success_value(to_t(final_obs))
+        cat_delta = np.zeros(len(reward))
+        cat_delta = step_info(info, "cat_delta", len(reward))
+        success = step_info(info, "success", len(reward))           # docking ends the episode,
+        # if "cat_delta" in info:
+        #     cat_delta = np.where(info["_cat_delta"], info["cat_delta"], 0.0)
+        # if "final_info" in info and "cat_delta" in info["final_info"]:
+        #     ended = info["_final_info"]
+        #     cat_delta[ended] = info["final_info"]["cat_delta"][ended]
+            
         for k, v in [("obs", obs_t), ("actions", action), ("log_probs", log_prob),
                      ("values", value), ("rewards", to_t(reward)),
                      ("terminated", to_t(terminated)), ("truncated", to_t(truncated)),
-                     ("final_values", final_value)]:
+                     ("final_values", final_value), ("cat_delta", to_t(cat_delta)),
+                     ("success", to_t(success)), ("s_values", s_value),
+                     ("s_final_values", s_final_value)]:
             buf[k].append(v)
         finished += stats.update(reward, terminated, truncated)
         obs = next_obs
 
     with torch.no_grad():
         last_value = agent.value(to_t(obs))          # the rollout stops mid-episode for most envs
-    rollout = Rollout(**{k: torch.stack(v) for k, v in buf.items()}, last_value=last_value)
+        s_last_value = agent.success_value(to_t(obs))
+    rollout = Rollout(**{k: torch.stack(v) for k, v in buf.items()}, last_value=last_value, s_last_value=s_last_value)
     return rollout, obs, finished
 
 
@@ -129,25 +174,29 @@ def compute_gae(r: Rollout, gamma: float, lam: float) -> tuple[torch.Tensor, tor
         #   terminated  -> 0: there is no future
         next_value = r.last_value if t == T - 1 else r.values[t + 1]
         next_value = torch.where(r.truncated[t].bool(), r.final_values[t], next_value)
-        next_value = next_value * (1.0 - r.terminated[t])
+        cat_done = torch.maximum(r.terminated[t], r.cat_delta[t])
+        # next_value = next_value * (1.0 - r.terminated[t] )   
+        next_value = next_value * (1.0 - cat_done)   
 
         delta = r.rewards[t] + gamma * next_value - r.values[t]
 
         # The lambda-chain must stop at ANY episode end: values[t+1] there belongs to a
         # different episode (autoreset), so its advantage says nothing about this one.
-        episode_end = torch.maximum(r.terminated[t], r.truncated[t])
+        # episode_end = torch.maximum(r.terminated[t], r.truncated[t])
+        episode_end = torch.maximum(cat_done, r.truncated[t])
         advantages[t] = next_adv = delta + gamma * lam * (1.0 - episode_end) * next_adv
     returns = advantages + r.values                    # targets for V: A = G - V  =>  G = A + V
     return advantages, returns
 
 
-def ppo_update(agent, r: Rollout, advantages, returns, cfg) -> dict[str, float]:
+def ppo_update(agent, r: Rollout, advantages, returns, cfg, s_returns=None) -> dict[str, float]:
     """Several epochs of minibatch updates on one rollout. Returns averaged diagnostics."""
     # Flatten time and envs: every (t, n) pair is one sample. (T, N, ...) -> (T*N, ...)
     obs = r.obs.flatten(0, 1)
     actions = r.actions.flatten(0, 1)
     old_log_probs = r.log_probs.flatten(0, 1)
     adv, ret = advantages.flatten(0, 1), returns.flatten(0, 1)
+    s_ret = None if s_returns is None else s_returns.flatten(0, 1)
     batch_size = obs.shape[0]
     mb_size = batch_size // cfg["num_minibatches"]
 
@@ -175,6 +224,12 @@ def ppo_update(agent, r: Rollout, advantages, returns, cfg) -> dict[str, float]:
             policy_loss = -torch.min(surr1, surr2).mean()
 
             value_loss = 0.5 * (agent.value(obs[mb]) - ret[mb]).pow(2).mean()
+            if s_ret is not None:
+                # V_s learns "discounted chance of docking", the same way V learns the return
+                s_value_loss = 0.5 * (agent.success_value(obs[mb]) - s_ret[mb]).pow(2).mean()
+                value_loss = value_loss + s_value_loss
+                logs.setdefault("s_value_loss", []).append(s_value_loss.item())
+
 
             loss = policy_loss + cfg["vf_coef"] * value_loss - cfg["ent_coef"] * entropy
             agent.optimizer.zero_grad()
@@ -213,7 +268,22 @@ def train(run):
         rollout, obs, finished = collect_rollout(agent, envs, obs, n_steps, stats, run.device)
         step += steps_per_rollout
         advantages, returns = compute_gae(rollout, cfg["gamma"], cfg["gae_lambda"])
-        info = ppo_update(agent, rollout, advantages, returns, cfg)
+        if agent.success_critic is not None:
+            # SCoCaT: the same GAE on the success signal, with the success critic's values and
+            # NO CaT terminations (cat_delta = 0): only docking, crashing or leaving ends the future,
+            # so the pull towards the goal survives where the rules are tight.
+            s_view = replace(rollout, rewards=rollout.success, values=rollout.s_values,
+                             final_values=rollout.s_final_values, last_value=rollout.s_last_value,
+                             cat_delta=torch.zeros_like(rollout.cat_delta))
+            s_advantages, s_returns = compute_gae(s_view, cfg["gamma"], cfg["gae_lambda"])
+            # Combine: normalise each over the whole rollout first, so neither wins just by scale.
+            # The reward advantage says "this action earned more reward than expected";
+            # the success advantage says "this action made docking more likely than expected".
+            normalise = lambda a: (a - a.mean()) / (a.std() + 1e-8)
+            advantages = normalise(advantages) + normalise(s_advantages)
+        else:
+            s_returns = None
+        info = ppo_update(agent, rollout, advantages, returns, cfg, s_returns)
 
         info["std"] = agent.log_std.exp().mean().item()
         if finished:

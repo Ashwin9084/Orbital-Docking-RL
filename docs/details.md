@@ -60,6 +60,7 @@ Every step reports both rules as 0/1 costs, so violations are measured even when
 |---|---|
 | **PPO** | 8 parallel envs × 1024 steps per update, 10 epochs, 32 minibatches, 2 × 64 network, γ 0.995, λ 0.95, clip 0.2, learning rate 3e-4 annealed, 1.5M steps |
 | **PPO + curriculum** | the same, trained through the curriculum wrapper (below); evaluated on the real task |
+| **PPO + CaT** | PPO + curriculum with constraints as terminations (below): p_max 0.5, full δ at 20× the limit, 0.8 safety margin; no time penalty; 5 seeds |
 | **SAC + MPC demonstrations** | 2 × 256 networks, batch 256, γ 0.995, automatic temperature (target entropy −3), one update per env step, 300k steps; replay buffer seeded with 20 MPC dockings (5,333 transitions) |
 
 **Curriculum** (reverse curriculum, Florensa et al. 2017):
@@ -108,9 +109,39 @@ These are in the order they happened. Each describes the policy's behaviour, the
 - Near the target, the glide slope allows only 0.5 to 1.5 cm/s, and the noisy state often appears to break it already, or to be outside the cone. When there is no feasible plan, the controller returns zero thrust; the chaser drifts on its orbit and never recovers.
 - A flight MPC would use a state estimator (a Kalman filter) and soft constraints with a penalty. Both are standard; neither is in this comparison.
 
+## Constrained RL: constraints as terminations (CaT)
+
+### How it works here
+
+- **The environment reports a termination probability δ every step** (`info["cat_delta"]`). The episode does not actually stop; δ only enters training.
+- **Violation sizes, not 0/1:** glide slope (speed − limit) / limit; cone (sideways distance − allowed) / max(allowed, 0.5 m), off inside the capture zone. The worst of the two decides.
+- **δ = p_max · min(1, violation / 19):** it grows linearly up to p_max = 0.5 at 20 times the limit.
+- **Safety margin:** violations are measured against 80 % of the real limits (`cat_margin: 0.8`), so the policy settles under the real ones. The same idea as constraint tightening in robust MPC.
+- **In PPO's GAE**, a step with violation probability δ keeps only (1 − δ) of its future: `cat_done = max(terminated, δ)` multiplies both the bootstrapped value and the λ-chain. On the step an episode ends, δ is read from `final_info` (same-step autoreset).
+- **Training reward:** no approach-rule costs, no speed penalty, no time penalty. Evaluation runs on the plain environment, so scores compare directly with PPO.
+
+### What we tried on the way (3 seeds each)
+
+| Variant | Docked | Fuel (cm/s) | Speed vs glide limit (median) | What happened |
+|---|---|---|---|---|
+| δ full at 2× the limit | 100 % | 125 to 138 | 8.5× | **rushed harder:** PPO flies at 3 to 17× the limit, so δ was already at its maximum; slowing down earned nothing, only fewer violating steps did |
+| δ full at 20×, p_max 0.2 | 100 % | 43 | 1.8× | slows down |
+| δ full at 20×, p_max 0.5 | 100 % | 38 | 1.2× | **rides the limit:** being 1 % over costs almost nothing |
+| + minimum δ for any violation (0.05) | 100 % | 73 | 5.9× | rushes again: δ is nearly flat near the limit, the same saturation from the other end |
+| SCoCaT (CaT + success critic) | 100 % | 89 | 5.5× | rushes: the success critic learns γ^(steps to dock), so its advantage pays for docking sooner |
+| **+ safety margin 0.8 (final)** | **100 %** | **35** | **0.8×** | settles under the limit |
+
+**Lessons:**
+- **δ has to keep growing over the violation sizes the policy actually visits.** If it saturates, or is flat near zero, the cheapest way to cut risk is to break the rules for fewer steps, which means going faster.
+- **We never saw the "park outside the goal" failure that SCoCaT is designed to fix**, probably thanks to the curriculum and the soft-capture rule. In this setting the success critic does not help, and plain CaT works better.
+
+### Why the rules matter
+
+The stress test shows the reason for the glide slope directly. Across all variants, every failure was a crash into the port with thrust 20 % weak or thrusters dropping out, by a fast policy whose final braking burn came up short. The slow, constrained policies docked in every perturbed world.
+
 ## Limitations
 
-- **The learned policies ignore the glide slope and use about 11 times the MPC's fuel.** They dock fast, not gently and efficiently.
+- **Plain PPO and SAC ignore the glide slope and use about 11 times the MPC's fuel.** PPO + CaT follows the rules mostly (not as strictly as MPC's hard constraints) and still uses about 4.5 times MPC's fuel; one of its five seeds is noticeably looser on the glide slope.
 - **Translation only (3 degrees of freedom), true or lightly noisy state, a target that does not rotate.**
 - **SAC's results depend on expert demonstrations, and its seeds vary widely.** Five seeds are enough to see that, not to pin down the spread.
-- **The stress test used 10 starts per scenario and three PPO and three SAC policies** (the SAC seeds that learned fully). The main table used 100 starts and all 15 agents.
+- **The stress test used 10 starts per scenario.** MPC and LQR: one controller each; PPO + curriculum and PPO + CaT: all five policies (`scripts/constrained_eval.py`); SAC: the three seeds that learned fully.

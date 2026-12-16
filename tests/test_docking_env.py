@@ -240,3 +240,78 @@ def test_curriculum_steps_back_down_when_failing():
         _, _, term, _, info = env.step(ZERO)
         assert term and info["out_of_bounds"]
     assert env.d == 0.4
+
+
+# ---- CaT: violation sizes and the termination probability delta ---------------------------
+# lab_mode (n = 0) + zero thrust: the chaser coasts in a straight line, so the state after one
+# 10 s step is r + 10 v, which makes the expected violation easy to compute by hand.
+
+def cat_step(state, cat_p_max=0.2):
+    env = DockingEnv(lab_mode=True, cat_p_max=cat_p_max)
+    env.reset(seed=0)
+    put(env, state)
+    return env.step(np.zeros(3))[-1]
+
+
+def test_cat_delta_is_zero_when_rules_are_obeyed():
+    info = cat_step([0, -50.5, 0, 0, 0.05, 0])          # 49.5 m out, limit 10.4 cm/s, moving at 5
+    assert info["violations"] == {"cone": 0.0, "glide": 0.0}
+    assert info["cat_delta"] == 0.0
+
+
+def test_cat_delta_grows_with_glide_violation_and_caps_at_p_max():
+    # after the step: 20 m out on the axis, glide limit 0.5 + 0.2 * 20 = 4.5 cm/s.
+    # Default cat_full_at = 19: delta reaches p_max at 20x the limit, linear below that.
+    half = cat_step([0, -20.675, 0, 0, 0.0675, 0])      # 1.5x the limit -> violation 0.5
+    ten = cat_step([0, -24.5, 0, 0, 0.45, 0])          # 10x the limit  -> violation 9
+    over = cat_step([0, -31.25, 0, 0, 1.125, 0])        # 25x the limit  -> violation 24
+    assert half["violations"]["glide"] == pytest.approx(0.5)
+    assert half["cat_delta"] == pytest.approx(0.2 * 0.5 / 19)
+    assert ten["cat_delta"] == pytest.approx(0.2 * 9 / 19)
+    assert over["cat_delta"] == pytest.approx(0.2)      # capped at p_max
+
+
+def test_cat_cone_violation_stays_finite_next_to_the_port():
+    # 0.2 m along the axis, 0.6 m sideways: the cone allows only 0.115 m, floored at 0.5 m
+    info = cat_step([0.6, -0.2, 0, 0, 0, 0])
+    expected = (0.6 - np.tan(np.radians(30)) * 0.2) / 0.5
+    assert info["violations"]["cone"] == pytest.approx(expected)
+    assert info["cat_delta"] == pytest.approx(0.2 * min(1.0, expected / 19))
+
+
+def test_cat_cone_is_off_inside_the_capture_zone():
+    info = cat_step([0.3, -0.1, 0, 0, 0, 0])           # 0.32 m away, far off-axis, at rest
+    assert info["violations"]["cone"] == 0.0
+
+
+def test_cat_is_off_by_default():
+    env = DockingEnv(lab_mode=True)
+    env.reset(seed=0)
+    put(env, [0, -21.8, 0, 0, 0.18, 0])                 # 4x the glide limit
+    info = env.step(np.zeros(3))[-1]
+    assert info["violations"]["glide"] > 1.0             # still measured
+    assert info["cat_delta"] == 0.0                      # but no termination pressure
+
+
+def test_cat_min_p_floors_any_violation_but_not_compliance():
+    # 2 % over the glide limit at 20 m: without min_p delta is tiny, with it at least min_p
+    tiny = [0, -20.459, 0, 0, 0.0459, 0]                 # ends the step 20 m out at 1.02x the limit
+    assert cat_step(tiny, cat_p_max=0.5)["cat_delta"] < 0.01
+    env = DockingEnv(lab_mode=True, cat_p_max=0.5, cat_min_p=0.05)
+    env.reset(seed=0)
+    put(env, tiny)
+    assert env.step(np.zeros(3))[-1]["cat_delta"] == pytest.approx(0.05 + 0.45 * 0.02 / 19, rel=1e-3)
+    put(env, [0, -20.4, 0, 0, 0.04, 0])                 # under the limit: still exactly 0
+    assert env.step(np.zeros(3))[-1]["cat_delta"] == 0.0
+
+
+def test_cat_margin_penalises_just_under_the_real_limit():
+    # ends the step 20 m out at 0.9x the real glide limit (4.05 vs 4.5 cm/s)
+    under = [0, -20.405, 0, 0, 0.0405, 0]
+    assert cat_step(under, cat_p_max=0.5)["cat_delta"] == 0.0          # no margin: compliant
+    env = DockingEnv(lab_mode=True, cat_p_max=0.5, cat_margin=0.8)
+    env.reset(seed=0)
+    put(env, under)
+    info = env.step(np.zeros(3))[-1]
+    assert info["violations"]["glide"] == 0.0                         # logged against the real limit
+    assert info["cat_delta"] == pytest.approx(0.5 * (0.0405 / 0.036 - 1) / 19)   # 0.8 x 4.5 = 3.6
