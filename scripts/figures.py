@@ -64,15 +64,23 @@ def evaluation():
     per_seed = df.groupby(["method", "train_seed"]).agg(
         success=("outcome", lambda o: 100 * (o == "success").mean()),
         fuel=("fuel_cm_s", "mean"), glide=("glide_viol_%", "mean")).reset_index()
-    order = ["MPC", "LQR balanced", "PPO + curriculum", "PPO", "SAC + MPC demos"]
+    # (label, method, training seeds to include); the last row is SAC without the seed that never docked
+    rows = [("MPC", "MPC", None), ("LQR balanced", "LQR balanced", None),
+            ("PPO + curriculum", "PPO + curriculum", None), ("PPO", "PPO", None),
+            ("SAC + MPC demos, all 5 seeds", "SAC + MPC demos", None),
+            ("SAC + MPC demos, 3 seeds that learned", "SAC + MPC demos", [0, 2, 4])]
     panels = [("success", "docked [%]", False), ("fuel", "fuel, delta-v [cm/s] (log scale)", True),
               ("glide", "steps faster than the glide slope [%]", False)]
-    fig, axes = plt.subplots(1, 3, figsize=(12, 3.6), sharey=True)
-    y = np.arange(len(order))[::-1]
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4.0), sharey=True)
+    y = np.arange(len(rows))[::-1]
     for ax, (col, label, log) in zip(axes, panels):
-        for yi, name in zip(y, order):
-            vals = per_seed.loc[per_seed["method"] == name, col].to_numpy()
-            ax.barh(yi, vals.mean(), height=0.6, color=COLOR[name])
+        for yi, (_, name, seeds) in zip(y, rows):
+            sel = per_seed["method"] == name
+            if seeds is not None:
+                sel &= per_seed["train_seed"].isin(seeds)
+            vals = per_seed.loc[sel, col].to_numpy()
+            ax.barh(yi, vals.mean(), height=0.6, color=COLOR[name],
+                    hatch="////" if seeds is not None else None, edgecolor="white", lw=0)
             if len(vals) > 1:   # learned methods: one dot per training seed
                 ax.plot(vals, np.full(len(vals), yi), "o", ms=4, mfc="white", mec=INK, mew=0.8)
             ax.annotate(f"{vals.mean():.0f}", (vals.max() if not log else vals.max() * 1.15, yi),
@@ -85,8 +93,8 @@ def evaluation():
         ax.set_xlabel(label)
         ax.grid(axis="x", color=GRID, lw=0.8)
         ax.tick_params(axis="y", length=0)
-    axes[0].set_yticks(y, order)
-    fig.suptitle("100 fresh starts per policy. Bars: mean over training seeds; dots: each of the 5 seeds",
+    axes[0].set_yticks(y, [r[0] for r in rows])
+    fig.suptitle("100 fresh starts per policy. Bars: mean over training seeds; dots: each seed",
                  x=0.01, ha="left", fontsize=10, color=INK)
     fig.tight_layout()
     fig.savefig("results/evaluation.png", dpi=150)
