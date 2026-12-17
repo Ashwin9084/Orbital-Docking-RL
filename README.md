@@ -2,7 +2,7 @@
 
 ![Docking from the same start: PPO, SAC, MPC and LQR](results/media/docking.gif)
 
-A chaser spacecraft starts 20 to 100 m behind a target in a 400 km orbit and has to dock: reach a 0.5 m capture zone at under 2 cm/s, without hitting the docking port fast. This repository compares two reinforcement learning agents written from scratch (PPO and SAC) with two classical controllers (LQR and a constrained MPC) on the same docking environment, the same 100 starting positions and the same stress tests, and then makes PPO follow the approach rules with constrained RL (constraints as terminations).
+A chaser spacecraft starts 20 to 100 m behind a target in a 400 km orbit and has to dock: reach a 0.5 m capture zone at under 2 cm/s, without hitting the docking port fast. This repository compares two reinforcement learning agents written from scratch (PPO and SAC) with two classical controllers (LQR and a constrained MPC) on the same docking environment, the same 100 starting positions and the same stress tests, and then makes PPO follow the approach rules with constrained RL (constraints as terminations). The first step towards docking in 6 degrees of freedom, turning to face a tumbling target, is in [Towards 6 DoF](#towards-6-dof-turning-to-face-a-tumbling-target).
 
 ## Results
 
@@ -96,24 +96,58 @@ Constraints as terminations (CaT): breaking a rule ends the episode with a proba
 - **It is not as strict or as frugal as MPC:** one of the five seeds is noticeably looser on the glide slope (45 % of steps over), and the fuel is still about 4.5 times MPC's.
 - **The details of δ matter.** If δ reaches its maximum too early, or gives a fixed minimum for any violation, slowing down earns nothing and PPO rushes even harder. A separate success critic (SCoCaT) did not help here: it addresses agents that park outside the goal, which never happened in this setting, and plain CaT works better. See [the details](docs/details.md#constrained-rl-constraints-as-terminations-cat).
 
+## Towards 6 DoF: turning to face a tumbling target
+
+![PD and PPO turning to face a tumbling target](results/media/pointing_moving.gif)
+
+So far the chaser was a point: position and velocity only. Real docking also needs **attitude**, i.e. which way the spacecraft faces, so the docking ports line up, while the target may be tumbling. Orientation is usually stored as a unit quaternion (4 numbers), and q and −q describe the same orientation. Before combining translation and rotation, a smaller task asks one question: **what should the policy see?**
+
+**The task (`Pointing-v0`):** a spacecraft starts in a random orientation and uses torques (reaction-wheel sized, 0.1 N m) to turn until it matches the target's orientation, then holds it. Holding means within 2° and turning with the target (under 0.005 rad/s relative). The episode never ends early: holding is the job. The reward pays for reducing the error and for every step spent holding; the grey ghost in the GIFs is the goal orientation. PPO is trained with three observations of the orientation error, everything else identical: 5 seeds each, 1M steps, 100 unseen starts.
+
+![Turning to a fixed orientation: a raw-quaternion policy that never learned swings through the target](results/media/pointing.gif)
+
+| Observation of the orientation error | Fixed target: seeds that learned | Steps held | Tumbling target (up to 0.02 rad/s): seeds that learned | Steps held |
+|---|---|---|---|---|
+| PD controller (classical reference) | — | 81 % | — | 82 % |
+| raw quaternion (both signs appear) | 3 of 5 | 41 ± 34 % | not run | |
+| **quaternion with w ≥ 0** | **5 of 5** | **73 ± 0.3 %** | **5 of 5** | **74 ± 1 %** |
+| two columns of the rotation matrix (6D) | 5 of 5 | 72 ± 4 % | 4 of 5 | 59 ± 30 % |
+
+![Evaluation return during training](results/pointing_curves.png)
+
+- **The raw quaternion makes learning slow and unreliable.** Two of five seeds never learned to hold. They are not half-trained policies that handle one sign only: they fail equally on both signs, never learning to brake, and swing through the target again and again.
+- **The quaternion with a fixed sign (w ≥ 0) was the most reliable:** all 10 seeds learned (fixed and tumbling target), all by about 150k steps on the fixed target, and the five seeds finished almost identical (return 21.6 ± 0.06).
+- **This differs from the usual advice.** Zhou et al. (2019) show that every 4-number representation is discontinuous and recommend the continuous 6D one. Here the w ≥ 0 quaternion jumps only at exactly 180°, which the policy leaves within the first steps, and its vector part is a direct "which way and how far" error signal. 6D learned too, but later (0.2M to 0.9M steps) and failed one seed on the tumbling target.
+- **A tumbling target was no harder** than a fixed one for the w ≥ 0 quaternion, once the policy sees its spin relative to the target.
+- **The learned policies hold about 74 % of the time against the PD controller's 82 %;** they are slower to arrive (first hold at about 55 s vs 37 s). The point of this experiment is the representation, not beating a PD controller on a task it is made for.
+
+The physics is a tested rigid-body module (quaternion kinematics and Euler's equations; angular momentum and energy conserved to 1e-10). It also reproduces the intermediate-axis flip:
+
+![A T-handle spun about its middle axis flips over and back](results/media/tumbling_flip.gif)
+
+Details: [the pointing task](docs/details.md#towards-6-dof-the-pointing-task).
+
 ## Code layout
 
 | Path | Contents |
 |---|---|
 | `src/rl_docking/docking_env.py` | the docking environment (`CWDocking-v0`): CW dynamics, observation, reward, soft-capture success rule, approach-rule costs |
 | `src/rl_docking/curriculum.py` | reverse-curriculum wrapper (`CWDockingCurriculum-v0`) |
+| `src/rl_docking/attitude.py` | quaternions (Hamilton, scalar first), rigid-body kinematics and dynamics, attitude error |
+| `src/rl_docking/pointing_env.py`, `pointing_baseline.py` | the pointing task (`Pointing-v0`, fixed or tumbling target) and its PD controller |
 | `src/rl_docking/algos/ppo.py`, `sac.py` | PPO (with optional CaT and a success critic) and SAC from scratch |
 | `src/rl_docking/cw_dynamics.py`, `controllers.py` | Clohessy–Wiltshire dynamics, two-body truth model, LQR and MPC |
 | `src/rl_docking/train.py`, `evaluate.py` | training from a YAML config, controller-agnostic evaluation |
-| `configs/` | the four training setups |
+| `configs/` | the four docking setups and the pointing task |
 | `scripts/evaluate_all.py` | the comparison table and per-episode results |
 | `scripts/stress_test.py` | perturbed-world tests |
+| `scripts/pointing_eval.py`, `pointing_animate.py`, `tumbling.py` | pointing results, GIFs, and the tumbling rigid-body demo |
 | `scripts/constrained_eval.py` | PPO vs PPO + CaT vs LQR: approach-rule compliance, nominal and under every stress test |
 | `scripts/mpc_demos.py` | records MPC dockings for SAC's replay buffer |
 | `scripts/sb3_check.py` | Stable-Baselines3 PPO with the same settings |
 | `scripts/figures.py`, `scripts/animate.py` | figures and GIFs |
-| `results/runs/` | all 20 trained agents (weights, config, training log) and the SAC ablation logs |
-| `tests/` | dynamics against two-body gravity, environment rules, curriculum, CaT, plumbing |
+| `results/runs/` | all 45 trained agents (weights, config, training log) and the SAC ablation logs |
+| `tests/` | dynamics against two-body gravity, quaternions against scipy, environment rules, curriculum, CaT, plumbing |
 
 ## Run it
 
@@ -124,7 +158,9 @@ uv run python scripts/evaluate_all.py --only learned     # the trained agents, a
 uv run python scripts/evaluate_all.py --only baselines   # LQR and MPC, about 20 minutes
 uv run python scripts/stress_test.py --episodes 10       # about 1 hour (MPC solves a problem every step)
 uv run python scripts/constrained_eval.py                # PPO vs PPO + CaT, about 20 minutes
+uv run python scripts/pointing_eval.py && uv run python scripts/pointing_eval.py --moving   # about 5 minutes
 uv run python scripts/figures.py && uv run python scripts/animate.py
+uv run python scripts/pointing_animate.py && uv run python scripts/tumbling.py
 ```
 
 Train an agent yourself (PPO: about 5 minutes on one CPU core; SAC: about 70 minutes):
@@ -133,6 +169,8 @@ Train an agent yourself (PPO: about 5 minutes on one CPU core; SAC: about 70 min
 uv run python -m rl_docking.train --config configs/ppo_docking_curriculum.yaml --seed 0 --cpu
 uv run python -m rl_docking.train --config configs/sac_docking.yaml --seed 0 --cpu
 uv run python -m rl_docking.train --config configs/ppo_docking_cat.yaml --seed 0 --cpu   # about 7 minutes
+uv run python -m rl_docking.train --config configs/ppo_pointing.yaml --seed 0 --cpu \
+    --set tag=moving_canonical "env_kwargs={obs_mode: canonical, target_spin: 0.02}" "eval_env_kwargs={obs_mode: canonical, target_spin: 0.02}"   # about 7 minutes
 ```
 
 ## References
@@ -147,4 +185,6 @@ uv run python -m rl_docking.train --config configs/ppo_docking_cat.yaml --seed 0
 - A. Raffin et al., "Stable-Baselines3: Reliable Reinforcement Learning Implementations", *JMLR*, 2021.
 - E. Chane-Sane et al., "CaT: Constraints as Terminations for Legged Locomotion Learning", IROS 2024.
 - A. Arora, R. Marsal I Castan, M. El-Hariry and M. Olivares-Mendez, "SCoCaT: Success Conditioned Constrained Reinforcement Learning for Spacecraft Docking", CoRL 2026. [code](https://github.com/snt-spacer/scocat-cstr-RL-docking)
+- J. Solà, "Quaternion kinematics for the error-state Kalman filter", 2017. [arXiv:1711.02508](https://arxiv.org/abs/1711.02508)
+- Y. Zhou, C. Barnes, J. Lu, J. Yang and H. Li, "On the Continuity of Rotation Representations in Neural Networks", CVPR 2019. [arXiv:1812.07035](https://arxiv.org/abs/1812.07035)
 - J. B. Rawlings, D. Q. Mayne and M. M. Diehl, *Model Predictive Control: Theory, Computation, and Design*, 2nd ed., 2017.

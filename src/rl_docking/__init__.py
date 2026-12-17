@@ -1,4 +1,4 @@
-"""rl_docking: a CW docking environment, PPO and SAC from scratch, and LQR/MPC baselines."""
+"""rl_docking: a CW docking environment, an attitude pointing task, PPO and SAC from scratch, and LQR/MPC baselines."""
 
 import gymnasium as gym
 
@@ -9,3 +9,6 @@ if "CWDocking-v0" not in gym.registry:
 if "CWDockingCurriculum-v0" not in gym.registry:
     # same env, but docking tolerances start lenient and tighten with success (training only)
     gym.register(id="CWDockingCurriculum-v0", entry_point="rl_docking.curriculum:make_curriculum_env")
+if "Pointing-v0" not in gym.registry:
+    # turn a rigid spacecraft to face a (possibly tumbling) target orientation and hold it
+    gym.register(id="Pointing-v0", entry_point="rl_docking.pointing_env:PointingEnv")

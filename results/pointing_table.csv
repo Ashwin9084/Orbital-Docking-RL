@@ -1,0 +1,5 @@
+method,seeds,seeds_learned,return_,held_pct,success_end_pct,first_hold_step
+PD controller,1,1,23.03,81.22,100.00,37.00
+PPO 6d,5,5,21.13 ± 0.80,71.59 ± 3.99,100.00 ± 0.00,56.00 ± 8.46
+PPO canonical,5,5,21.55 ± 0.06,73.32 ± 0.34,100.00 ± 0.00,55.10 ± 0.80
+PPO quat,5,3,13.94 ± 8.35,41.46 ± 33.87,60.00 ± 48.99,62.50 ± 3.54

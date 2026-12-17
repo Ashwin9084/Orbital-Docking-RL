@@ -2,7 +2,7 @@
 
 Anything with act(obs) -> action can be scored here (a PPO or SAC agent, LQR or MPC), all on
 exactly the same episodes. Docking runs also report success, crash, out-of-bounds, fuel and
-approach-rule violation rates.
+approach-rule violation rates; the pointing task reports success and time off target.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ def evaluate(act: Callable[[np.ndarray], np.ndarray], env_id: str, n_episodes: i
         eval_success, eval_crash, eval_oob   fraction of episodes ending that way
         eval_fuel_cm_s                       mean delta-v per episode
         eval_cone_viol, eval_glide_viol      mean fraction of steps breaking each rule
+    Any env can report info["success"] (fraction of episodes whose LAST step succeeded) and
+    info["costs"] (per-step costs; eval_<name>_viol = their mean per step).
     """
     env = make_env(env_id, **(env_kwargs or {}))
     returns, lengths, finals, viol = [], [], [], []
@@ -47,9 +49,11 @@ def evaluate(act: Callable[[np.ndarray], np.ndarray], env_id: str, n_episodes: i
            "eval_length": float(np.mean(lengths))}
     if "success" in finals[0]:
         out["eval_success"] = float(np.mean([f["success"] for f in finals]))
+    # docking-only outcomes, reported when the env provides them (Pointing-v0 does not)
+    if "crash" in finals[0]:
         out["eval_crash"] = float(np.mean([f["crash"] for f in finals]))
         out["eval_oob"] = float(np.mean([f["out_of_bounds"] for f in finals]))
         out["eval_fuel_cm_s"] = float(np.mean([100 * f["fuel"] for f in finals]))
-        for name in viol[0]:
-            out[f"eval_{name}_viol"] = float(np.mean([v[name] for v in viol]))
+    for name in viol[0]:
+        out[f"eval_{name}_viol"] = float(np.mean([v[name] for v in viol]))
     return out

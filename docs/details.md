@@ -139,9 +139,49 @@ These are in the order they happened. Each describes the policy's behaviour, the
 
 The stress test shows the reason for the glide slope directly. Across all variants, every failure was a crash into the port with thrust 20 % weak or thrusters dropping out, by a fast policy whose final braking burn came up short. The slow, constrained policies docked in every perturbed world.
 
+## Towards 6 DoF: the pointing task
+
+### Physics (`attitude.py`)
+
+- **Convention:** Hamilton quaternions, scalar first, q = [cos(θ/2), sin(θ/2)·axis], body → inertial. The angular velocity ω is in the body frame (what a gyro measures). Checked against scipy's rotations.
+- **Dynamics:** q̇ = ½ q ⊗ [0, ω] and Euler's equations I ω̇ = τ − ω × (I ω), integrated together with RK4 and renormalised every step. Without torque, angular momentum (inertial frame) and energy stay constant to about 1e-10 over 60 s.
+- **Attitude error:** q_err = q_target* ⊗ q; its angle 2·atan2(|v|, |w|) is the shortest rotation between the two orientations and is the same for q and −q.
+
+### The environment (`Pointing-v0`)
+
+| | |
+|---|---|
+| Spacecraft | inertias 10, 12, 15 kg m²; torque up to 0.1 N m per axis; 1 s steps; 200 steps per episode |
+| Start | uniformly random orientation (so starts near 180° and both quaternion signs occur), at rest |
+| Target | fixed, or (tumbling version) a random orientation and a random spin up to 0.02 rad/s on a body with inertias 30, 40, 50 kg m², so its spin axis wanders |
+| Observation | orientation error (4 or 6 numbers, below) + relative angular velocity / 0.1 rad/s (+ the target's spin seen from the chaser, tumbling version) |
+| Holding | error under 2° and relative spin under 0.005 rad/s |
+| Reward | 10/π per radian of error removed (progress; telescopes, so wiggling cannot pay) + 0.1 per step holding − 0.01 × Σ|action| |
+| End | never terminates (holding is the job); truncated after 200 steps |
+
+**Three observations of the orientation error:**
+- `quat`: q_err as it is. The start orientation has a random sign, so about half the episodes show the same orientation with the opposite sign.
+- `canonical`: q_err with w ≥ 0. Unique, but jumps where w crosses 0 (180° away).
+- `6d`: the first two columns of the rotation matrix of q_err. Unique and continuous (Zhou et al. 2019).
+
+**PD controller:** torque = −k_p·(error rotation vector) − k_d·(relative angular velocity), k_p 4, k_d 40, clipped. It reads the same observation as the policy.
+
+**Training:** PPO with the docking settings (8 envs × 1024 steps, γ 0.995, 2 × 64 network), 1M steps, 5 seeds per observation; the raw quaternion was dropped for the tumbling target after losing on the fixed one.
+
+### Results (100 unseen starts)
+
+| | Fixed target: return | held | first hold [s] | Tumbling target: return | held |
+|---|---|---|---|---|---|
+| PD controller | 23.0 | 81 % | 37 | 22.8 | 82 % |
+| PPO raw quaternion | 13.9 ± 8.4 | 41 ± 34 % | 63 (3 seeds) | — | — |
+| PPO canonical | 21.6 ± 0.1 | 73 ± 0.3 % | 55 | 21.3 ± 0.2 | 74 ± 1 % |
+| PPO 6d | 21.1 ± 0.8 | 72 ± 4 % | 56 | 18.2 ± 6.4 | 59 ± 30 % |
+
+Per-seed numbers: `results/pointing_table.csv`, `results/pointing_moving_table.csv`. The raw-quaternion failures split by the sign of the start quaternion: `results/pointing_quat_sign_split.csv` (they fail on both).
+
 ## Limitations
 
 - **Plain PPO and SAC ignore the glide slope and use about 11 times the MPC's fuel.** PPO + CaT follows the rules mostly (not as strictly as MPC's hard constraints) and still uses about 4.5 times MPC's fuel; one of its five seeds is noticeably looser on the glide slope.
-- **Translation only (3 degrees of freedom), true or lightly noisy state, a target that does not rotate.**
+- **Docking is translation only (3 degrees of freedom), with a true or lightly noisy state and a target that does not rotate.** Attitude is so far a separate pointing task; combining the two is the next step.
 - **SAC's results depend on expert demonstrations, and its seeds vary widely.** Five seeds are enough to see that, not to pin down the spread.
 - **The stress test used 10 starts per scenario.** MPC and LQR: one controller each; PPO + curriculum and PPO + CaT: all five policies (`scripts/constrained_eval.py`); SAC: the three seeds that learned fully.

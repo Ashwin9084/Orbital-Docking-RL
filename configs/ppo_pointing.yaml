@@ -1,0 +1,33 @@
+# PPO on the attitude pointing task (Pointing-v0). Turn to the target and hold it.
+# The experiment: the same task, reward and seeds with three observations of the orientation error,
+#   obs_mode quat (raw, both signs) | canonical (w >= 0) | 6d (two rotation-matrix columns).
+# Run one config per mode with  --set tag=<mode> "env_kwargs={obs_mode: <mode>}" "eval_env_kwargs={obs_mode: <mode>}"
+# Classical bar to beat (PD controller, src/rl_docking/pointing_baseline.py, 100 starts):
+#   return 23.0, still holding at the end 100 %, 19 % of steps off target.
+# Stage 1 result (5 seeds, 100 starts): canonical 21.6, 6d 21.1, raw quat 13.9 (2 of 5 seeds never held).
+# Stage 2, moving (tumbling) target: add  target_spin: 0.02  to both env kwargs and tag moving_<mode>.
+#   PD bar at 0.02 rad/s: return 22.8, holding at the end 100 %, 18 % of steps off target.
+algo: ppo
+env_id: Pointing-v0
+tag: canonical
+env_kwargs: {obs_mode: canonical}
+eval_env_kwargs: {obs_mode: canonical}
+total_steps: 1000000
+eval_every: 16384
+eval_episodes: 20
+
+num_envs: 8
+num_steps: 1024           # 8 x 1024 = 8192 steps per update = 41 episodes of 200 steps
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+gamma: 0.995
+gae_lambda: 0.95
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true

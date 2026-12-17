@@ -1,0 +1,28 @@
+algo: ppo
+env_id: Pointing-v0
+tag: moving_6d
+env_kwargs:
+  obs_mode: 6d
+  target_spin: 0.02
+eval_env_kwargs:
+  obs_mode: 6d
+  target_spin: 0.02
+total_steps: 1000000
+eval_every: 16384
+eval_episodes: 20
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+gamma: 0.995
+gae_lambda: 0.95
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
+seed: 3
