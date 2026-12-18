@@ -4,6 +4,8 @@
 
 A chaser spacecraft starts 20 to 100 m behind a target in a 400 km orbit and has to dock: reach a 0.5 m capture zone at under 2 cm/s, without hitting the docking port fast. This repository compares two reinforcement learning agents written from scratch (PPO and SAC) with two classical controllers (LQR and a constrained MPC) on the same docking environment, the same 100 starting positions and the same stress tests, and then makes PPO follow the approach rules with constrained RL (constraints as terminations). The first step towards docking in 6 degrees of freedom, turning to face a tumbling target, is in [Towards 6 DoF](#towards-6-dof-turning-to-face-a-tumbling-target).
 
+**The full 6-DoF version** (position and attitude together, docking with a tumbling target in MuJoCo) is in **[6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking)**.
+
 ## Results
 
 ![Docking success, fuel and approach-rule violations](results/evaluation.png)
@@ -99,6 +101,8 @@ Constraints as terminations (CaT): breaking a rule ends the episode with a proba
 ## Towards 6 DoF: turning to face a tumbling target
 
 ![PD and PPO turning to face a tumbling target](results/media/pointing_moving.gif)
+
+The full docking task built on this study is in [6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking).
 
 So far the chaser was a point: position and velocity only. Real docking also needs **attitude**, i.e. which way the spacecraft faces, so the docking ports line up, while the target may be tumbling. Orientation is usually stored as a unit quaternion (4 numbers), and q and −q describe the same orientation. Before combining translation and rotation, a smaller task asks one question: **what should the policy see?**
 
